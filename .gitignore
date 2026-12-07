@@ -1,5 +1,6 @@
-# Wi-Fi credentials, the hub address and the sensor key are set over the serial
-# console and live in NVS on the device. None of them belong in a commit.
+# Wi-Fi credentials, the hub address and the sensor key live in .env (copied from
+# env.sample) or in NVS on the device. None of them belong in a commit.
+.env
 secrets.h
 *.local.h
 

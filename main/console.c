@@ -92,6 +92,13 @@ static int cmd_status(int argc, char **argv)
     return 0;
 }
 
+static int cmd_forget(int argc, char **argv)
+{
+    esp_err_t err = settings_forget();
+    printf("%s\n", err == ESP_OK ? "console settings cleared, run `restart` to use the built-in ones" : esp_err_to_name(err));
+    return err == ESP_OK ? 0 : 1;
+}
+
 static int cmd_restart(int argc, char **argv)
 {
     esp_restart();
@@ -110,9 +117,10 @@ void console_start(void)
         {.command = "wifi", .help = "Set the Wi-Fi network: wifi <ssid> [password]", .func = cmd_wifi},
         {.command = "hub", .help = "Set the hub address: hub https://host", .func = cmd_hub},
         {.command = "key", .help = "Set the hub's sensor key", .func = cmd_key},
-        {.command = "device", .help = "Set the device id (default room-sensor)", .func = cmd_device},
+        {.command = "device", .help = "Set the device id (default sensor-node)", .func = cmd_device},
         {.command = "interval", .help = "Seconds between temperature pushes (default 60)", .func = cmd_interval},
         {.command = "status", .help = "Show settings and the latest readings", .func = cmd_status},
+        {.command = "forget", .help = "Clear console settings, back to the ones built from .env", .func = cmd_forget},
         {.command = "restart", .help = "Restart to apply saved settings", .func = cmd_restart},
     };
     for (size_t i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {

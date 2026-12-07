@@ -15,4 +15,6 @@ typedef struct {
 esp_err_t settings_load(settings_t *out);
 esp_err_t settings_set_str(const char *key, const char *value);
 esp_err_t settings_set_u32(const char *key, uint32_t value);
+/* Drops everything saved from the console, so the .env values apply again. */
+esp_err_t settings_forget(void);
 bool settings_ready(const settings_t *s);

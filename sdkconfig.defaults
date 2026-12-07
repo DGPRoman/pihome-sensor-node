@@ -1,0 +1,17 @@
+# Settings the firmware needs. `sdkconfig` is generated from this file and is
+# git-ignored, so deleting it and reconfiguring must always give a working build.
+
+CONFIG_IDF_TARGET="esp32"
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+
+# The hub is reached over HTTPS with a public certificate; the bundle verifies it
+# without pinning anything to this repository.
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y
+
+# The console reads commands from UART0, the same port the logs go to.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+
+# Wi-Fi + TLS + console fill ~92% of the default 1 MB app slot; the 1.5 MB layout
+# leaves room to grow on a 4 MB chip.
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y

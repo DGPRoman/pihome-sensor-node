@@ -1,0 +1,18 @@
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#include "esp_err.h"
+
+typedef struct {
+    char ssid[33];
+    char password[65];
+    char hub_url[128];   /* e.g. https://hub.example.net, no trailing slash */
+    char api_key[96];    /* the hub's sensor key */
+    char device_id[65];  /* must be listed in the hub's sensors.yaml */
+    uint32_t interval_s; /* how often temperature and humidity are pushed */
+} settings_t;
+
+esp_err_t settings_load(settings_t *out);
+esp_err_t settings_set_str(const char *key, const char *value);
+esp_err_t settings_set_u32(const char *key, uint32_t value);
+bool settings_ready(const settings_t *s);

@@ -1,0 +1,19 @@
+# Wi-Fi credentials, the hub address and the sensor key are set over the serial
+# console and live in NVS on the device. None of them belong in a commit.
+secrets.h
+*.local.h
+
+# Full flash dump of the firmware this one replaced. It holds the old Wi-Fi
+# password in plain text.
+.old-firmware/
+
+build/
+sdkconfig
+sdkconfig.old
+managed_components/
+dependencies.lock
+
+.idea/
+.vscode/
+*.swp
+.DS_Store

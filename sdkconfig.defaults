@@ -12,6 +12,12 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y
 # The console reads commands from UART0, the same port the logs go to.
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y
 
-# Wi-Fi + TLS + console fill ~92% of the default 1 MB app slot; the 1.5 MB layout
-# leaves room to grow on a 4 MB chip.
-CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+# Two 1.875 MB app slots, so an update is written beside the running firmware and
+# only booted once it is complete. See partitions.csv.
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# A new image boots on probation: unless it confirms itself (main/ota.c does once
+# the hub accepts a report) or it resets first, the bootloader goes back to the
+# previous one.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

@@ -27,3 +27,10 @@ typedef struct {
  * A push the hub did not accept is retried until it is. */
 void reporter_start(const settings_t *s, QueueHandle_t motion, bool online);
 void reporter_status(reporter_status_t *out);
+
+/* Waits for a push in flight to finish, closes the kept connection and holds
+ * further pushes, so another TLS session has the heap to itself. Readings that
+ * change meanwhile go out after reporter_resume(). False on a timeout, or before
+ * reporter_start(). */
+bool reporter_pause(int timeout_ms);
+void reporter_resume(void);

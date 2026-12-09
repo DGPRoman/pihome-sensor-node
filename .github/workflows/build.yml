@@ -1,0 +1,42 @@
+name: Build
+
+# Every pull request and every push to main builds the firmware the way a
+# release does, so a release never finds out first that it does not compile or
+# no longer fits its app slot.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The same image as a local build, pinned to the digest the v5.5.5 tag had.
+  IDF_IMAGE: espressif/idf:v5.5.5@sha256:a9231d0697ab8f7517cc072e93b7c83e04907bfbfba80b6440d7dbbf90665cf2
+
+jobs:
+  build:
+    name: Firmware
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The tags, for the version `git describe` gives the build.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # No .env here, so nothing secret is built in. idf.py fails if the app
+      # does not fit the smallest app partition.
+      - name: Build
+        run: docker run --rm -v "$PWD:/p" -w /p "$IDF_IMAGE" idf.py build
+
+      - name: Size
+        run: |
+          size="$(stat -c %s build/pihome-sensor-node.bin)"
+          slot=$((0x1E0000))
+          echo "app image: $size of $slot bytes ($((size * 100 / slot)) %)" | tee -a "$GITHUB_STEP_SUMMARY"

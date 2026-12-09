@@ -19,6 +19,41 @@ static void get_str(nvs_handle_t h, const char *key, char *out, size_t len)
     }
 }
 
+/* Saves a value built in from .env under `key`, unless NVS already has one.
+ * Release images are built without a .env, so their built-in values are empty:
+ * a device first flashed from a local .env must keep those values in NVS, or the
+ * first over-the-air update would leave it without Wi-Fi, hub or key. */
+static bool seed_str(nvs_handle_t h, const char *key, const char *value)
+{
+    size_t n = 0;
+    if (!value[0] || nvs_get_str(h, key, NULL, &n) != ESP_ERR_NVS_NOT_FOUND) {
+        return false;
+    }
+    return nvs_set_str(h, key, value) == ESP_OK;
+}
+
+static void seed_from_env(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) {
+        return;
+    }
+    bool changed = false;
+    changed |= seed_str(h, "ssid", ENV_WIFI_SSID);
+    changed |= seed_str(h, "password", ENV_WIFI_PASSWORD);
+    changed |= seed_str(h, "hub_url", ENV_HUB_URL);
+    changed |= seed_str(h, "api_key", ENV_SENSOR_API_KEY);
+    changed |= seed_str(h, "device_id", ENV_DEVICE_ID);
+    uint32_t u;
+    if (ENV_HEARTBEAT_S[0] && nvs_get_u32(h, "heartbeat_s", &u) == ESP_ERR_NVS_NOT_FOUND) {
+        changed |= nvs_set_u32(h, "heartbeat_s", (uint32_t)atoi(ENV_HEARTBEAT_S)) == ESP_OK;
+    }
+    if (changed) {
+        nvs_commit(h);
+    }
+    nvs_close(h);
+}
+
 esp_err_t settings_load(settings_t *out)
 {
     memset(out, 0, sizeof(*out));
@@ -28,6 +63,13 @@ esp_err_t settings_load(settings_t *out)
     strlcpy(out->api_key, ENV_SENSOR_API_KEY, sizeof(out->api_key));
     strlcpy(out->device_id, DEFAULT_DEVICE_ID, sizeof(out->device_id));
     out->heartbeat_s = ENV_HEARTBEAT_S[0] ? (uint32_t)atoi(ENV_HEARTBEAT_S) : 300;
+
+    /* Once per boot: `forget` followed by `status` must not put them back. */
+    static bool seeded;
+    if (!seeded) {
+        seed_from_env();
+        seeded = true;
+    }
 
     nvs_handle_t h;
     esp_err_t err = nvs_open(NS, NVS_READONLY, &h);

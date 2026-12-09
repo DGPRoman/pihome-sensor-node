@@ -86,6 +86,10 @@ static void push_reading(bool motion, bool with_climate)
 static void reporter_task(void *arg)
 {
     const TickType_t period = pdMS_TO_TICKS(s_cfg.interval_s * 1000);
+    /* Give Wi-Fi a moment, or the first reading after boot is read but never sent. */
+    if (s_online) {
+        net_wait(20000);
+    }
     TickType_t next = xTaskGetTickCount(); /* first climate push right away */
 
     for (;;) {

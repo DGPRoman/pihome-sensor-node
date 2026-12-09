@@ -11,6 +11,7 @@ humidity when they move. New firmware comes from the hub too, over the air.
 |---|---|---|
 | DHT11 data | GPIO4 | the module has its own pull-up |
 | PIR output (OUT) | GPIO27 | high while motion is seen; pulled down in firmware so an unplugged sensor reads "no motion" |
+| Blue LED | GPIO2 | on the DevKit itself: lit while motion is seen |
 
 Board: a classic ESP32 DevKit (ESP32-D0WD-V3, 4 MB flash, CP210x USB bridge). Pins are
 in [`main/board.h`](main/board.h).

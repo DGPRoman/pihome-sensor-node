@@ -60,14 +60,14 @@ static int cmd_device(int argc, char **argv)
     return report(settings_set_str("device_id", argv[1]));
 }
 
-static int cmd_interval(int argc, char **argv)
+static int cmd_heartbeat(int argc, char **argv)
 {
     int v = argc == 2 ? atoi(argv[1]) : 0;
-    if (v < 10 || v > 3600) {
-        printf("usage: interval <10..3600 seconds>\n");
+    if (v < 60 || v > 3600) {
+        printf("usage: heartbeat <60..3600 seconds>\n");
         return 1;
     }
-    return report(settings_set_u32("interval_s", (uint32_t)v));
+    return report(settings_set_u32("heartbeat_s", (uint32_t)v));
 }
 
 static int cmd_status(int argc, char **argv)
@@ -80,15 +80,15 @@ static int cmd_status(int argc, char **argv)
     printf("hub       %s\n", s.hub_url[0] ? s.hub_url : "-");
     printf("key       %s\n", s.api_key[0] ? "set" : "-");
     printf("device    %s\n", s.device_id);
-    printf("interval  %lus\n", (unsigned long)s.interval_s);
+    printf("heartbeat %lus\n", (unsigned long)s.heartbeat_s);
     printf("motion    %s\n", pir_level() ? "yes" : "no");
     if (r.have_climate) {
         printf("climate   %.1f C, %.0f %% (%llds ago)\n", r.temperature_c, r.humidity_pct, (long long)r.climate_age_s);
     } else {
         printf("climate   -\n");
     }
-    printf("last push %d, ok %lu, failed %lu\n", r.last_http_status, (unsigned long)r.sent_ok,
-           (unsigned long)r.sent_failed);
+    printf("last push %d (%llds ago)%s, ok %lu, failed %lu\n", r.last_http_status, (long long)r.last_sent_age_s,
+           r.pending ? ", waiting to send" : "", (unsigned long)r.sent_ok, (unsigned long)r.sent_failed);
     return 0;
 }
 
@@ -118,7 +118,7 @@ void console_start(void)
         {.command = "hub", .help = "Set the hub address: hub https://host", .func = cmd_hub},
         {.command = "key", .help = "Set the hub's sensor key", .func = cmd_key},
         {.command = "device", .help = "Set the device id (default sensor-node)", .func = cmd_device},
-        {.command = "interval", .help = "Seconds between temperature pushes (default 60)", .func = cmd_interval},
+        {.command = "heartbeat", .help = "Longest silence in seconds; all is re-sent this often (default 300)", .func = cmd_heartbeat},
         {.command = "status", .help = "Show settings and the latest readings", .func = cmd_status},
         {.command = "forget", .help = "Clear console settings, back to the ones built from .env", .func = cmd_forget},
         {.command = "restart", .help = "Restart to apply saved settings", .func = cmd_restart},

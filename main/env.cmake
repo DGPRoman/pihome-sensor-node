@@ -4,7 +4,7 @@
 
 idf_build_get_property(_project_dir PROJECT_DIR)
 set(_env_file "${_project_dir}/.env")
-set(_env_known WIFI_SSID WIFI_PASSWORD HUB_URL SENSOR_API_KEY DEVICE_ID INTERVAL_S)
+set(_env_known WIFI_SSID WIFI_PASSWORD HUB_URL SENSOR_API_KEY DEVICE_ID HEARTBEAT_S)
 foreach(_k ${_env_known})
     set(_env_${_k} "")
 endforeach()

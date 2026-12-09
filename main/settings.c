@@ -27,7 +27,7 @@ esp_err_t settings_load(settings_t *out)
     strlcpy(out->hub_url, ENV_HUB_URL, sizeof(out->hub_url));
     strlcpy(out->api_key, ENV_SENSOR_API_KEY, sizeof(out->api_key));
     strlcpy(out->device_id, DEFAULT_DEVICE_ID, sizeof(out->device_id));
-    out->interval_s = ENV_INTERVAL_S[0] ? (uint32_t)atoi(ENV_INTERVAL_S) : 60;
+    out->heartbeat_s = ENV_HEARTBEAT_S[0] ? (uint32_t)atoi(ENV_HEARTBEAT_S) : 300;
 
     nvs_handle_t h;
     esp_err_t err = nvs_open(NS, NVS_READONLY, &h);
@@ -42,7 +42,7 @@ esp_err_t settings_load(settings_t *out)
     get_str(h, "hub_url", out->hub_url, sizeof(out->hub_url));
     get_str(h, "api_key", out->api_key, sizeof(out->api_key));
     get_str(h, "device_id", out->device_id, sizeof(out->device_id));
-    nvs_get_u32(h, "interval_s", &out->interval_s);
+    nvs_get_u32(h, "heartbeat_s", &out->heartbeat_s);
     nvs_close(h);
     return ESP_OK;
 }

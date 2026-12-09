@@ -1,5 +1,6 @@
 #include "reporter.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "board.h"
@@ -13,6 +14,20 @@
 
 static const char *TAG = "report";
 
+#define CLIMATE_READ_EVERY_S 10
+#define CLIMATE_STEP 0.5f
+#define CLIMATE_MIN_INTERVAL_S 60
+#define MOTION_REPEAT_S 30
+#define RETRY_FIRST_S 5
+#define RETRY_MAX_S 60
+
+typedef struct {
+    bool motion;
+    bool have_climate;
+    float temperature_c;
+    float humidity_pct;
+} reading_t;
+
 static settings_t s_cfg;
 static QueueHandle_t s_motion;
 static bool s_online;
@@ -20,98 +35,199 @@ static char s_url[sizeof(((settings_t *)0)->hub_url) + sizeof(((settings_t *)0)-
 static reporter_status_t s_status;
 static int64_t s_climate_at_us;
 
+/* What the hub last accepted, and when. */
+static reading_t s_sent;
+static bool s_sent_any;
+static int64_t s_sent_at_us;
+static int64_t s_climate_sent_at_us;
+
+static int64_t now_s(void)
+{
+    return esp_timer_get_time() / 1000000;
+}
+
+/* One connection kept open between pushes. A fresh TLS handshake costs the
+ * ESP32 3-4 s, which is how late a light would come on; reusing the connection
+ * brings a push down to a fraction of a second. Dropped and rebuilt after any
+ * failure, since the hub or a proxy may have closed it while it sat idle. */
+static esp_http_client_handle_t s_client;
+
+static void drop_client(void)
+{
+    if (s_client) {
+        esp_http_client_cleanup(s_client);
+        s_client = NULL;
+    }
+}
+
+static int post_once(const char *body, esp_err_t *err_out)
+{
+    if (!s_client) {
+        esp_http_client_config_t cfg = {
+            .url = s_url,
+            .method = HTTP_METHOD_POST,
+            .timeout_ms = 8000,
+            .crt_bundle_attach = esp_crt_bundle_attach,
+            .keep_alive_enable = true,
+        };
+        s_client = esp_http_client_init(&cfg);
+        if (!s_client) {
+            *err_out = ESP_ERR_NO_MEM;
+            return -1;
+        }
+        esp_http_client_set_header(s_client, "Content-Type", "application/json");
+        esp_http_client_set_header(s_client, "X-API-Key", s_cfg.api_key);
+    }
+    esp_http_client_set_post_field(s_client, body, strlen(body));
+    esp_err_t err = esp_http_client_perform(s_client);
+    *err_out = err;
+    if (err != ESP_OK) {
+        drop_client();
+        return -1;
+    }
+    return esp_http_client_get_status_code(s_client);
+}
+
 static int post(const char *body)
 {
-    esp_http_client_config_t cfg = {
-        .url = s_url,
-        .method = HTTP_METHOD_POST,
-        .timeout_ms = 8000,
-        .crt_bundle_attach = esp_crt_bundle_attach,
-    };
-    esp_http_client_handle_t c = esp_http_client_init(&cfg);
-    esp_http_client_set_header(c, "Content-Type", "application/json");
-    esp_http_client_set_header(c, "X-API-Key", s_cfg.api_key);
-    esp_http_client_set_post_field(c, body, strlen(body));
-    esp_err_t err = esp_http_client_perform(c);
-    int status = err == ESP_OK ? esp_http_client_get_status_code(c) : -1;
-    esp_http_client_cleanup(c);
+    int64_t started = esp_timer_get_time();
+    bool reused = s_client != NULL;
+    esp_err_t err;
+    int status = post_once(body, &err);
+    if (status < 0 && reused) {
+        /* The kept connection had gone stale; one more try on a fresh one. */
+        status = post_once(body, &err);
+    }
 
     s_status.last_http_status = status;
     if (status == 202) {
         s_status.sent_ok++;
-        ESP_LOGI(TAG, "sent %s", body);
+        ESP_LOGI(TAG, "sent %s in %lld ms", body, (long long)(esp_timer_get_time() - started) / 1000);
     } else {
         s_status.sent_failed++;
         /* 401 = wrong key, 404 = device id not in the hub's sensors.yaml,
          * 422 = a value outside the hub's plausible range. */
-        ESP_LOGW(TAG, "push failed: %s (status %d)", err == ESP_OK ? "hub refused" : esp_err_to_name(err), status);
+        ESP_LOGW(TAG, "push failed: %s (status %d)", status >= 0 ? "hub refused" : esp_err_to_name(err), status);
+        drop_client();
     }
     return status;
 }
 
-static bool read_climate(void)
+static void read_climate(reading_t *now)
 {
     float t, h;
-    for (int attempt = 0; attempt < 3; attempt++) {
-        esp_err_t err = dht11_read(BOARD_DHT11_GPIO, &t, &h);
-        if (err == ESP_OK) {
-            s_status.temperature_c = t;
-            s_status.humidity_pct = h;
-            s_status.have_climate = true;
-            s_climate_at_us = esp_timer_get_time();
-            ESP_LOGI(TAG, "dht11 %.1f C %.0f %%", t, h);
-            return true;
-        }
-        ESP_LOGW(TAG, "dht11 read failed: %s", esp_err_to_name(err));
-        vTaskDelay(pdMS_TO_TICKS(2000));
-    }
-    return false;
-}
-
-static void push_reading(bool motion, bool with_climate)
-{
-    if (!s_online || !net_connected()) {
+    esp_err_t err = dht11_read(BOARD_DHT11_GPIO, &t, &h);
+    if (err != ESP_OK) {
+        /* One bad frame is common on a DHT11; the next read is 10 s away. */
+        ESP_LOGD(TAG, "dht11 read failed: %s", esp_err_to_name(err));
         return;
     }
-    char body[96];
-    if (with_climate) {
-        snprintf(body, sizeof(body), "{\"motion\":%s,\"temperature\":%.1f,\"humidity\":%.1f}",
-                 motion ? "true" : "false", s_status.temperature_c, s_status.humidity_pct);
-    } else {
-        snprintf(body, sizeof(body), "{\"motion\":%s}", motion ? "true" : "false");
+    now->temperature_c = t;
+    now->humidity_pct = h;
+    now->have_climate = true;
+    s_status.temperature_c = t;
+    s_status.humidity_pct = h;
+    s_status.have_climate = true;
+    s_climate_at_us = esp_timer_get_time();
+}
+
+/* Why `now` should go to the hub, or NULL if it need not. */
+static const char *reason_to_send(const reading_t *now, int64_t t)
+{
+    if (!s_sent_any) {
+        return "first";
     }
-    post(body);
+    if (now->motion != s_sent.motion) {
+        return "motion";
+    }
+    if (now->motion && t - s_sent_at_us / 1000000 >= MOTION_REPEAT_S) {
+        return "motion continues";
+    }
+    if (now->have_climate && t - s_climate_sent_at_us / 1000000 >= CLIMATE_MIN_INTERVAL_S &&
+        (!s_sent.have_climate || fabsf(now->temperature_c - s_sent.temperature_c) >= CLIMATE_STEP ||
+         fabsf(now->humidity_pct - s_sent.humidity_pct) >= CLIMATE_STEP)) {
+        return "climate";
+    }
+    if (t - s_sent_at_us / 1000000 >= (int64_t)s_cfg.heartbeat_s) {
+        return "heartbeat";
+    }
+    return NULL;
+}
+
+static bool send_now(const reading_t *now)
+{
+    char body[96];
+    if (now->have_climate) {
+        snprintf(body, sizeof(body), "{\"motion\":%s,\"temperature\":%.1f,\"humidity\":%.1f}",
+                 now->motion ? "true" : "false", now->temperature_c, now->humidity_pct);
+    } else {
+        snprintf(body, sizeof(body), "{\"motion\":%s}", now->motion ? "true" : "false");
+    }
+    if (post(body) != 202) {
+        return false;
+    }
+    int64_t at = esp_timer_get_time();
+    s_sent = *now;
+    s_sent_any = true;
+    s_sent_at_us = at;
+    if (now->have_climate) {
+        s_climate_sent_at_us = at;
+    }
+    return true;
 }
 
 static void reporter_task(void *arg)
 {
-    const TickType_t period = pdMS_TO_TICKS(s_cfg.interval_s * 1000);
-    /* Give Wi-Fi a moment, or the first reading after boot is read but never sent. */
+    /* Give Wi-Fi a moment, or the first reading after boot waits for a retry. */
     if (s_online) {
         net_wait(20000);
     }
-    TickType_t next = xTaskGetTickCount(); /* first climate push right away */
+
+    reading_t now = {.motion = pir_level()};
+    read_climate(&now);
+    int64_t next_climate_read = now_s() + CLIMATE_READ_EVERY_S;
+    int64_t retry_at = 0;
+    int retry_delay = RETRY_FIRST_S;
 
     for (;;) {
-        TickType_t now = xTaskGetTickCount();
-        TickType_t wait = (int32_t)(next - now) > 0 ? next - now : 0;
         bool motion;
-        if (xQueueReceive(s_motion, &motion, wait) == pdTRUE) {
-            /* Motion goes out at once: it is what switches a light. */
-            push_reading(motion, false);
+        /* Wake at once on motion, otherwise once a second to check the clocks. */
+        while (xQueueReceive(s_motion, &motion, pdMS_TO_TICKS(1000)) == pdTRUE) {
+            now.motion = motion;
+            /* A new change goes out now, not when a failed push's backoff ends. */
+            retry_at = 0;
+            if (uxQueueMessagesWaiting(s_motion) == 0) {
+                break;
+            }
+        }
+        int64_t t = now_s();
+        if (t >= next_climate_read) {
+            read_climate(&now);
+            next_climate_read = t + CLIMATE_READ_EVERY_S;
+        }
+
+        s_status.pending = s_online && reason_to_send(&now, t) != NULL;
+        if (!s_status.pending || t < retry_at || !net_connected()) {
             continue;
         }
-        next += period;
-        bool ok = read_climate();
-        push_reading(pir_level(), ok);
+        const char *why = reason_to_send(&now, t);
+        ESP_LOGD(TAG, "sending: %s", why);
+        if (send_now(&now)) {
+            retry_delay = RETRY_FIRST_S;
+            retry_at = 0;
+            s_status.pending = false;
+        } else {
+            retry_at = t + retry_delay;
+            retry_delay = retry_delay * 2 > RETRY_MAX_S ? RETRY_MAX_S : retry_delay * 2;
+        }
     }
 }
 
 void reporter_start(const settings_t *s, QueueHandle_t motion, bool online)
 {
     s_cfg = *s;
-    if (s_cfg.interval_s < 10) {
-        s_cfg.interval_s = 10;
+    if (s_cfg.heartbeat_s < 60) {
+        s_cfg.heartbeat_s = 60;
     }
     s_motion = motion;
     s_online = online;
@@ -123,4 +239,5 @@ void reporter_status(reporter_status_t *out)
 {
     *out = s_status;
     out->climate_age_s = s_status.have_climate ? (esp_timer_get_time() - s_climate_at_us) / 1000000 : -1;
+    out->last_sent_age_s = s_sent_any ? (esp_timer_get_time() - s_sent_at_us) / 1000000 : -1;
 }

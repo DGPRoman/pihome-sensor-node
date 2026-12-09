@@ -4,6 +4,9 @@
 secrets.h
 *.local.h
 
+# Editor local history (VS Code "Local History"): it keeps copies of .env.
+.history/
+
 # Full flash dump of the firmware this one replaced. It holds the old Wi-Fi
 # password in plain text.
 .old-firmware/

@@ -1,8 +1,9 @@
 # pihome-sensor-node
 
 Firmware for an ESP32 with a PIR motion sensor and a DHT11 temperature and humidity
-sensor. It pushes readings to [pihome-hub](https://github.com/DGPRoman/pihome-hub):
-motion the moment it changes, temperature and humidity once a minute.
+sensor. It pushes readings to [pihome-hub](https://github.com/DGPRoman/pihome-hub), and
+only when something changed: motion the moment it starts or stops, temperature and
+humidity when they move.
 
 ## Hardware
 
@@ -47,8 +48,7 @@ sensor> restart
 
 `forget` clears what was saved from the console, so the `.env` values apply again.
 `status` shows the settings (the key only as set or not), the latest readings and how
-the last push went. `interval <seconds>` changes how often temperature is sent
-(default 60). Until Wi-Fi, hub and key are all set the device only logs its readings.
+the last push went. `heartbeat <seconds>` changes the longest silence (default 300). Until Wi-Fi, hub and key are all set the device only logs its readings.
 
 On the hub, the device id has to be listed in `config/sensors.yaml`, or every push is
 refused with 404:
@@ -57,15 +57,27 @@ refused with 404:
 devices:
   - id: sensor-node
     label: "Motion and climate sensor"
-    stale_after_seconds: 300
+    # about 2.5 times HEARTBEAT_S, so one lost heartbeat is not "stale"
+    stale_after_seconds: 720
 ```
 
 ## What is sent
 
-`POST {hub}/v1/sensors/{device}/readings` with `X-API-Key: <sensor key>`:
+`POST {hub}/v1/sensors/{device}/readings` with `X-API-Key: <sensor key>`, always the
+whole state: `{"motion": false, "temperature": 22.6, "humidity": 38.0}`. It goes out
+when:
 
-- on a motion change: `{"motion": true}` or `{"motion": false}`
-- every interval: `{"motion": false, "temperature": 22.6, "humidity": 38.0}`
+| What | When |
+|---|---|
+| motion starts or stops | at once |
+| motion continues | every 30 s while it lasts, so a rule's hold keeps the light on |
+| temperature or humidity moves by 0.5 or more | at most once a minute (read every 10 s) |
+| nothing changed | every `HEARTBEAT_S` (default 300 s), so the hub can tell a quiet room from a dead sensor, and has the state again after it restarts |
+
+A push the hub did not accept is retried, 5 s after the first failure and doubling to
+a minute, until it is; a new motion change goes out at once whatever the backoff. The
+HTTPS connection is kept open between pushes: a fresh TLS handshake costs the ESP32
+3-4 s, a reused connection under 200 ms.
 
 The hub answers 202. In the log, 401 means a wrong key, 404 a device id the hub does
 not know, and 422 a value outside the hub's plausible range.

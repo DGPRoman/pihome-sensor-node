@@ -9,7 +9,7 @@ typedef struct {
     char hub_url[128];   /* e.g. https://hub.example.net, no trailing slash */
     char api_key[96];    /* the hub's sensor key */
     char device_id[65];  /* must be listed in the hub's sensors.yaml */
-    uint32_t interval_s; /* how often temperature and humidity are pushed */
+    uint32_t heartbeat_s; /* longest silence: everything is re-sent this often */
 } settings_t;
 
 esp_err_t settings_load(settings_t *out);

@@ -9,7 +9,9 @@
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "freertos/semphr.h"
 #include "net.h"
+#include "ota.h"
 #include "pir.h"
 
 static const char *TAG = "report";
@@ -51,6 +53,9 @@ static int64_t now_s(void)
  * brings a push down to a fraction of a second. Dropped and rebuilt after any
  * failure, since the hub or a proxy may have closed it while it sat idle. */
 static esp_http_client_handle_t s_client;
+/* Held around every push, and by the OTA check for as long as it runs: the ESP32
+ * has no PSRAM, and two TLS sessions at once may not fit in its heap. */
+static SemaphoreHandle_t s_link;
 
 static void drop_client(void)
 {
@@ -102,6 +107,8 @@ static int post(const char *body)
     s_status.last_http_status = status;
     if (status == 202) {
         s_status.sent_ok++;
+        /* The hub took a report from this build: an update has proved itself. */
+        ota_confirm();
         ESP_LOGI(TAG, "sent %s in %lld ms", body, (long long)(esp_timer_get_time() - started) / 1000);
     } else {
         s_status.sent_failed++;
@@ -210,9 +217,15 @@ static void reporter_task(void *arg)
         if (!s_status.pending || t < retry_at || !net_connected()) {
             continue;
         }
+        /* An update check has the network; it goes out once that is done. */
+        if (xSemaphoreTake(s_link, 0) != pdTRUE) {
+            continue;
+        }
         const char *why = reason_to_send(&now, t);
         ESP_LOGD(TAG, "sending: %s", why);
-        if (send_now(&now)) {
+        bool sent = send_now(&now);
+        xSemaphoreGive(s_link);
+        if (sent) {
             retry_delay = RETRY_FIRST_S;
             retry_at = 0;
             s_status.pending = false;
@@ -232,6 +245,7 @@ void reporter_start(const settings_t *s, QueueHandle_t motion, bool online)
     s_motion = motion;
     s_online = online;
     snprintf(s_url, sizeof(s_url), "%s/v1/sensors/%s/readings", s_cfg.hub_url, s_cfg.device_id);
+    s_link = xSemaphoreCreateMutex();
     xTaskCreate(reporter_task, "report", 6144, NULL, 5, NULL);
 }
 
@@ -240,4 +254,18 @@ void reporter_status(reporter_status_t *out)
     *out = s_status;
     out->climate_age_s = s_status.have_climate ? (esp_timer_get_time() - s_climate_at_us) / 1000000 : -1;
     out->last_sent_age_s = s_sent_any ? (esp_timer_get_time() - s_sent_at_us) / 1000000 : -1;
+}
+
+bool reporter_pause(int timeout_ms)
+{
+    if (!s_link || xSemaphoreTake(s_link, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
+        return false;
+    }
+    drop_client();
+    return true;
+}
+
+void reporter_resume(void)
+{
+    xSemaphoreGive(s_link);
 }

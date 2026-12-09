@@ -12,9 +12,12 @@ typedef struct {
     uint32_t heartbeat_s; /* longest silence: everything is re-sent this often */
 } settings_t;
 
+/* Reads the settings: NVS first, then what was built in from .env. A built-in
+ * value that NVS does not have yet is saved there, so it outlives this build. */
 esp_err_t settings_load(settings_t *out);
 esp_err_t settings_set_str(const char *key, const char *value);
 esp_err_t settings_set_u32(const char *key, uint32_t value);
-/* Drops everything saved from the console, so the .env values apply again. */
+/* Erases every saved setting. After a restart the device has only what the
+ * running build was compiled with, which for a release image is nothing. */
 esp_err_t settings_forget(void);
 bool settings_ready(const settings_t *s);

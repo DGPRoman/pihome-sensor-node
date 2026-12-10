@@ -195,12 +195,15 @@ static void reporter_task(void *arg)
     int64_t next_climate_read = now_s() + CLIMATE_READ_EVERY_S;
     int64_t retry_at = 0;
     int retry_delay = RETRY_FIRST_S;
+    /* A start the hub has not seen yet, even if motion has stopped since. */
+    bool unsent_start = false;
 
     for (;;) {
         bool motion;
         /* Wake at once on motion, otherwise once a second to check the clocks. */
         while (xQueueReceive(s_motion, &motion, pdMS_TO_TICKS(1000)) == pdTRUE) {
             now.motion = motion;
+            unsent_start |= motion && !s_sent.motion;
             /* A new change goes out now, not when a failed push's backoff ends. */
             retry_at = 0;
             if (uxQueueMessagesWaiting(s_motion) == 0) {
@@ -213,7 +216,10 @@ static void reporter_task(void *arg)
             next_climate_read = t + CLIMATE_READ_EVERY_S;
         }
 
-        s_status.pending = s_online && reason_to_send(&now, t) != NULL;
+        /* Report the start first; the stop then goes out on the next pass. */
+        reading_t out = now;
+        out.motion |= unsent_start;
+        s_status.pending = s_online && reason_to_send(&out, t) != NULL;
         if (!s_status.pending || t < retry_at || !net_connected()) {
             continue;
         }
@@ -221,11 +227,12 @@ static void reporter_task(void *arg)
         if (xSemaphoreTake(s_link, 0) != pdTRUE) {
             continue;
         }
-        const char *why = reason_to_send(&now, t);
+        const char *why = reason_to_send(&out, t);
         ESP_LOGD(TAG, "sending: %s", why);
-        bool sent = send_now(&now);
+        bool sent = send_now(&out);
         xSemaphoreGive(s_link);
         if (sent) {
+            unsent_start = false;
             retry_delay = RETRY_FIRST_S;
             retry_at = 0;
             s_status.pending = false;

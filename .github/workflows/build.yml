@@ -40,3 +40,15 @@ jobs:
           size="$(stat -c %s build/pihome-sensor-node.bin)"
           slot=$((0x1E0000))
           echo "app image: $size of $slot bytes ($((size * 100 / slot)) %)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  host-tests:
+    name: Host tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # The IDF image for cJSON; the tests themselves need no board.
+      - name: Run
+        run: docker run --rm -v "$PWD:/p" -w /p "$IDF_IMAGE" make -C test/host

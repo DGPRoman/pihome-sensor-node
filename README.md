@@ -152,6 +152,14 @@ device goes back to the firmware it ran before. So a build that cannot join Wi-F
 reach the hub or push readings undoes itself. A version that rolled back is not
 downloaded again; release a new one. An image flashed over USB is not on probation.
 
+## Tests
+
+The send policy and the OTA manifest parser run on the host, under ASan and UBSan:
+
+```bash
+docker run --rm -v $PWD:/p -w /p espressif/idf:v5.5.5 make -C test/host
+```
+
 ## Releases
 
 A tag `vX.Y.Z` on `main` makes the release: [`release.yml`](.github/workflows/release.yml)

@@ -24,8 +24,9 @@ typedef struct {
  *    every CLIMATE_MIN_INTERVAL_S;
  *  - everything every `heartbeat_s` even if nothing changed, so the hub can tell
  *    a quiet room from a dead sensor, and has the state again after a restart.
- * A push the hub did not accept is retried until it is. */
-void reporter_start(const settings_t *s, QueueHandle_t motion, bool online);
+ * A push the hub did not accept is retried until it is. `on_accepted` runs
+ * after every push the hub accepted; NULL for none. */
+void reporter_start(const settings_t *s, QueueHandle_t motion, bool online, void (*on_accepted)(void));
 void reporter_status(reporter_status_t *out);
 
 /* Waits for a push in flight to finish, closes the kept connection and holds

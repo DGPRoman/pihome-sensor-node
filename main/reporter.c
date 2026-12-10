@@ -12,7 +12,6 @@
 #include "esp_timer.h"
 #include "freertos/semphr.h"
 #include "net.h"
-#include "ota.h"
 #include "pir.h"
 
 static const char *TAG = "report";
@@ -34,6 +33,7 @@ typedef struct {
 static settings_t s_cfg;
 static QueueHandle_t s_motion;
 static bool s_online;
+static void (*s_on_accepted)(void);
 static char s_url[sizeof(((settings_t *)0)->hub_url) + sizeof(((settings_t *)0)->device_id) + 24];
 static reporter_status_t s_status;
 static int64_t s_climate_at_us;
@@ -116,8 +116,9 @@ static int post(const char *body)
     }
     taskEXIT_CRITICAL(&s_mux);
     if (status == 202) {
-        /* The hub took a report from this build: an update has proved itself. */
-        ota_confirm();
+        if (s_on_accepted) {
+            s_on_accepted();
+        }
         ESP_LOGI(TAG, "sent %s in %lld ms", body, (long long)(esp_timer_get_time() - started) / 1000);
     } else {
         /* 401 = wrong key, 404 = device id not in the hub's sensors.yaml,
@@ -257,9 +258,10 @@ static void reporter_task(void *arg)
     }
 }
 
-void reporter_start(const settings_t *s, QueueHandle_t motion, bool online)
+void reporter_start(const settings_t *s, QueueHandle_t motion, bool online, void (*on_accepted)(void))
 {
     s_cfg = *s;
+    s_on_accepted = on_accepted;
     if (s_cfg.heartbeat_s < 60) {
         s_cfg.heartbeat_s = 60;
     }

@@ -21,3 +21,8 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 # the hub accepts a report) or it resets first, the bootloader goes back to the
 # previous one.
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# A reporter stuck in the network stack restarts the device; a new image on
+# probation then rolls back. 60 s is well above the longest push.
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=60
+CONFIG_ESP_TASK_WDT_PANIC=y

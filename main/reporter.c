@@ -8,6 +8,7 @@
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/semphr.h"
 #include "net.h"
@@ -208,8 +209,10 @@ static void reporter_task(void *arg)
     int retry_delay = RETRY_FIRST_S;
     /* A start the hub has not seen yet, even if motion has stopped since. */
     bool unsent_start = false;
+    ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
 
     for (;;) {
+        esp_task_wdt_reset();
         bool motion;
         /* Wake at once on motion, otherwise once a second to check the clocks. */
         while (xQueueReceive(s_motion, &motion, pdMS_TO_TICKS(1000)) == pdTRUE) {

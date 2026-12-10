@@ -102,6 +102,9 @@ a minute, until it is; a new motion change goes out at once whatever the backoff
 HTTPS connection is kept open between pushes: a fresh TLS handshake costs the ESP32
 3-4 s, a reused connection under 200 ms.
 
+Only an `https://` hub gets readings: the key travels in a header, which plain http
+would show to anyone on the network.
+
 The hub answers 202. In the log, 401 means a wrong key, 404 a device id the hub does
 not know, and 422 a value outside the hub's plausible range.
 

@@ -33,8 +33,8 @@ static int cmd_wifi(int argc, char **argv)
 
 static int cmd_hub(int argc, char **argv)
 {
-    if (argc != 2 || (strncmp(argv[1], "http://", 7) && strncmp(argv[1], "https://", 8))) {
-        printf("usage: hub <http(s)://host[:port]>\n");
+    if (argc != 2 || strncmp(argv[1], "https://", 8)) {
+        printf("usage: hub <https://host[:port]>   (the key is never sent over plain http)\n");
         return 1;
     }
     size_t n = strlen(argv[1]);

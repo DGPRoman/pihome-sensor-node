@@ -251,6 +251,10 @@ void reporter_start(const settings_t *s, QueueHandle_t motion, bool online)
     }
     s_motion = motion;
     s_online = online;
+    if (online && strncmp(s_cfg.hub_url, "https://", 8)) {
+        ESP_LOGE(TAG, "hub %s is not https: nothing is sent, so the key stays private", s_cfg.hub_url);
+        s_online = false;
+    }
     snprintf(s_url, sizeof(s_url), "%s/v1/sensors/%s/readings", s_cfg.hub_url, s_cfg.device_id);
     s_link = xSemaphoreCreateMutex();
     xTaskCreate(reporter_task, "report", 6144, NULL, 5, NULL);

@@ -4,6 +4,7 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -11,6 +12,16 @@
 static const char *TAG = "net";
 static EventGroupHandle_t s_events;
 #define CONNECTED BIT0
+#define RETRY_FIRST_MS 1000
+#define RETRY_MAX_MS 30000
+
+static esp_timer_handle_t s_retry;
+static int s_retry_ms = RETRY_FIRST_MS;
+
+static void retry(void *arg)
+{
+    esp_wifi_connect();
+}
 
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
@@ -19,14 +30,15 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         xEventGroupClearBits(s_events, CONNECTED);
         wifi_event_sta_disconnected_t *ev = data;
-        ESP_LOGW(TAG, "disconnected (reason %d), retrying", ev->reason);
-        /* The driver retries on its own schedule only if asked; a router reboot
-         * would otherwise leave the sensor offline until power-cycled. */
-        vTaskDelay(pdMS_TO_TICKS(2000));
-        esp_wifi_connect();
+        ESP_LOGW(TAG, "disconnected (reason %d), retrying in %d ms", ev->reason, s_retry_ms);
+        /* A timer, not a delay: this runs on the shared event loop task. */
+        esp_timer_stop(s_retry);
+        esp_timer_start_once(s_retry, (uint64_t)s_retry_ms * 1000);
+        s_retry_ms = s_retry_ms * 2 > RETRY_MAX_MS ? RETRY_MAX_MS : s_retry_ms * 2;
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *ev = data;
         ESP_LOGI(TAG, "got ip " IPSTR, IP2STR(&ev->ip_info.ip));
+        s_retry_ms = RETRY_FIRST_MS;
         xEventGroupSetBits(s_events, CONNECTED);
     }
 }
@@ -34,6 +46,8 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 void net_start(const settings_t *s)
 {
     s_events = xEventGroupCreate();
+    const esp_timer_create_args_t t = {.callback = retry, .name = "wifi_retry"};
+    ESP_ERROR_CHECK(esp_timer_create(&t, &s_retry));
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_netif_create_default_wifi_sta();

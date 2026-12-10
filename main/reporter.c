@@ -36,6 +36,8 @@ static bool s_online;
 static char s_url[sizeof(((settings_t *)0)->hub_url) + sizeof(((settings_t *)0)->device_id) + 24];
 static reporter_status_t s_status;
 static int64_t s_climate_at_us;
+/* Guards s_status and the s_sent* fields, which the console reads. */
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
 /* What the hub last accepted, and when. */
 static reading_t s_sent;
@@ -104,14 +106,19 @@ static int post(const char *body)
         status = post_once(body, &err);
     }
 
+    taskENTER_CRITICAL(&s_mux);
     s_status.last_http_status = status;
     if (status == 202) {
         s_status.sent_ok++;
+    } else {
+        s_status.sent_failed++;
+    }
+    taskEXIT_CRITICAL(&s_mux);
+    if (status == 202) {
         /* The hub took a report from this build: an update has proved itself. */
         ota_confirm();
         ESP_LOGI(TAG, "sent %s in %lld ms", body, (long long)(esp_timer_get_time() - started) / 1000);
     } else {
-        s_status.sent_failed++;
         /* 401 = wrong key, 404 = device id not in the hub's sensors.yaml,
          * 422 = a value outside the hub's plausible range. */
         ESP_LOGW(TAG, "push failed: %s (status %d)", status >= 0 ? "hub refused" : esp_err_to_name(err), status);
@@ -132,10 +139,12 @@ static void read_climate(reading_t *now)
     now->temperature_c = t;
     now->humidity_pct = h;
     now->have_climate = true;
+    taskENTER_CRITICAL(&s_mux);
     s_status.temperature_c = t;
     s_status.humidity_pct = h;
     s_status.have_climate = true;
     s_climate_at_us = esp_timer_get_time();
+    taskEXIT_CRITICAL(&s_mux);
 }
 
 /* Why `now` should go to the hub, or NULL if it need not. */
@@ -174,12 +183,14 @@ static bool send_now(const reading_t *now)
         return false;
     }
     int64_t at = esp_timer_get_time();
+    taskENTER_CRITICAL(&s_mux);
     s_sent = *now;
     s_sent_any = true;
     s_sent_at_us = at;
     if (now->have_climate) {
         s_climate_sent_at_us = at;
     }
+    taskEXIT_CRITICAL(&s_mux);
     return true;
 }
 
@@ -262,9 +273,12 @@ void reporter_start(const settings_t *s, QueueHandle_t motion, bool online)
 
 void reporter_status(reporter_status_t *out)
 {
+    int64_t t = esp_timer_get_time();
+    taskENTER_CRITICAL(&s_mux);
     *out = s_status;
-    out->climate_age_s = s_status.have_climate ? (esp_timer_get_time() - s_climate_at_us) / 1000000 : -1;
-    out->last_sent_age_s = s_sent_any ? (esp_timer_get_time() - s_sent_at_us) / 1000000 : -1;
+    out->climate_age_s = s_status.have_climate ? (t - s_climate_at_us) / 1000000 : -1;
+    out->last_sent_age_s = s_sent_any ? (t - s_sent_at_us) / 1000000 : -1;
+    taskEXIT_CRITICAL(&s_mux);
 }
 
 bool reporter_pause(int timeout_ms)

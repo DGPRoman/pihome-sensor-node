@@ -70,7 +70,10 @@ void pir_start(int gpio, int led_gpio, QueueHandle_t out)
     };
     ESP_ERROR_CHECK(gpio_config(&cfg));
     xTaskCreate(pir_task, "pir", 2560, NULL, 6, &s_task);
-    ESP_ERROR_CHECK(gpio_install_isr_service(0));
+    esp_err_t err = gpio_install_isr_service(0);
+    if (err != ESP_ERR_INVALID_STATE) { /* already installed by another driver */
+        ESP_ERROR_CHECK(err);
+    }
     ESP_ERROR_CHECK(gpio_isr_handler_add(gpio, on_edge, NULL));
 }
 

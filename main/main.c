@@ -30,8 +30,8 @@ void app_main(void)
 
     QueueHandle_t motion = xQueueCreate(8, sizeof(bool));
     pir_start(BOARD_PIR_GPIO, BOARD_LED_GPIO, motion);
-    /* Before the reporter, whose first accepted report confirms a new image. */
     ota_start(&s, online);
-    reporter_start(&s, motion, online);
+    /* An accepted report proves a new image works. */
+    reporter_start(&s, motion, online, ota_confirm);
     console_start();
 }

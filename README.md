@@ -102,6 +102,9 @@ a minute, until it is; a new motion change goes out at once whatever the backoff
 HTTPS connection is kept open between pushes: a fresh TLS handshake costs the ESP32
 3-4 s, a reused connection under 200 ms.
 
+Only an `https://` hub gets readings: the key travels in a header, which plain http
+would show to anyone on the network.
+
 The hub answers 202. In the log, 401 means a wrong key, 404 a device id the hub does
 not know, and 422 a value outside the hub's plausible range.
 
@@ -148,6 +151,14 @@ If that has not happened within 5 minutes, or the image crashes or resets before
 device goes back to the firmware it ran before. So a build that cannot join Wi-Fi,
 reach the hub or push readings undoes itself. A version that rolled back is not
 downloaded again; release a new one. An image flashed over USB is not on probation.
+
+## Tests
+
+The send policy and the OTA manifest parser run on the host, under ASan and UBSan:
+
+```bash
+docker run --rm -v $PWD:/p -w /p espressif/idf:v5.5.5 make -C test/host
+```
 
 ## Releases
 

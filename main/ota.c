@@ -4,7 +4,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "cJSON.h"
 #include "esp_app_desc.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
@@ -16,6 +15,7 @@
 #include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "manifest.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -34,12 +34,6 @@ static const char *TAG = "ota";
 #define PAUSE_WAIT_MS 20000           /* for a push in flight, which may retry once */
 #define MANIFEST_MAX 512
 
-typedef struct {
-    char version[32]; /* the size of esp_app_desc_t.version */
-    char project[32];
-    uint8_t sha256[32];
-    int size;
-} manifest_t;
 
 static settings_t s_cfg;
 static bool s_online;
@@ -144,45 +138,6 @@ static void probation_task(void *arg)
 
 /* ---- the check ----------------------------------------------------------- */
 
-static bool parse_hex(const char *hex, uint8_t *out, size_t n)
-{
-    if (strlen(hex) != n * 2) {
-        return false;
-    }
-    for (size_t i = 0; i < n; i++) {
-        char b[3] = {hex[2 * i], hex[2 * i + 1], 0};
-        char *end;
-        out[i] = (uint8_t)strtoul(b, &end, 16);
-        if (*end || !b[0] || b[0] == '+' || b[0] == '-' || b[0] == ' ') {
-            return false;
-        }
-    }
-    return true;
-}
-
-static bool parse_manifest(const char *body, manifest_t *m)
-{
-    cJSON *root = cJSON_Parse(body);
-    if (!root) {
-        return false;
-    }
-    const cJSON *version = cJSON_GetObjectItemCaseSensitive(root, "version");
-    const cJSON *project = cJSON_GetObjectItemCaseSensitive(root, "project");
-    const cJSON *sha = cJSON_GetObjectItemCaseSensitive(root, "sha256");
-    const cJSON *size = cJSON_GetObjectItemCaseSensitive(root, "size");
-    bool ok = cJSON_IsString(version) && cJSON_IsString(project) && cJSON_IsString(sha) && cJSON_IsNumber(size) &&
-              version->valuestring[0] && strlen(version->valuestring) < sizeof(m->version) &&
-              strlen(project->valuestring) < sizeof(m->project) && parse_hex(sha->valuestring, m->sha256, 32) &&
-              size->valuedouble >= 1 && size->valuedouble <= 16 * 1024 * 1024;
-    if (ok) {
-        strlcpy(m->version, version->valuestring, sizeof(m->version));
-        strlcpy(m->project, project->valuestring, sizeof(m->project));
-        m->size = (int)size->valuedouble;
-    }
-    cJSON_Delete(root);
-    return ok;
-}
-
 /* The HTTP status, or -1 when the hub could not be reached. */
 static int fetch_manifest(manifest_t *m, bool *parsed)
 {
@@ -206,7 +161,7 @@ static int fetch_manifest(manifest_t *m, bool *parsed)
             char *body = calloc(1, MANIFEST_MAX);
             if (body) {
                 int n = esp_http_client_read_response(client, body, MANIFEST_MAX - 1);
-                *parsed = n > 0 && parse_manifest(body, m);
+                *parsed = n > 0 && manifest_parse(body, m);
                 free(body);
             }
         }
